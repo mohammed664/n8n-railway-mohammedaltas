@@ -1,0 +1,280 @@
+{
+  "name": "Telegram Voice/Text → Sheets (Railway-ready)",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1,
+      "position": [
+        250,
+        250
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const msg = $json[\"message\"] || {}; return [{ json: { message: msg, isVoice: !!(msg.voice || msg.audio) } }];"
+      },
+      "name": "Normalize",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        430,
+        250
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json[\"isVoice\"]}}",
+              "operation": "isTrue"
+            }
+          ]
+        }
+      },
+      "name": "Is Voice?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        610,
+        250
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{`https://api.telegram.org/bot${$credentials.telegramApi.botToken}/getFile?file_id=${$json[\"message\"][\"voice\"] ? $json[\"message\"][\"voice\"][\"file_id\"] : $json[\"message\"][\"audio\"][\"file_id\"]}`}}",
+        "options": {}
+      },
+      "name": "Get File Info",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        790,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{`https://api.telegram.org/file/bot${$credentials.telegramApi.botToken}/${$node[\"Get File Info\"].json.result.file_path}`}}",
+        "responseFormat": "file",
+        "options": {},
+        "saveData": true,
+        "binaryPropertyName": "audio"
+      },
+      "name": "Download Voice",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        990,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.wit.ai/speech?v=20250101",
+        "sendBinaryData": true,
+        "binaryPropertyName": "audio",
+        "headerParametersUi": {
+          "parameter": [
+            {
+              "name": "Authorization",
+              "value": "={{`Bearer ${$credentials.witApi.token}`}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "audio/ogg;codecs=opus"
+            }
+          ]
+        }
+      },
+      "name": "Transcribe Voice (Wit.ai)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        1190,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const msg = $json[\"message\"] || {}; const text = msg.text || ''; return [{ json: { transcript: text, message: msg } }];"
+      },
+      "name": "Set Transcript (Text)",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        990,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const out = []; for (const it of items) { const j = it.json || {}; const transcript = j.text || j._text || j.transcript || (j.message && j.message.text) || ''; const rawText = transcript.toString().trim(); const msg = j.message || {}; const user = msg.from?.first_name || msg.from?.username || 'مستخدم'; const chatId = msg.chat?.id || j.chat_id || null; const now = new Date().toLocaleString('ar-EG', { year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false }).replace(',', ''); let op='غير معروفة', qty=0, prod='غير معروف', category='عام'; let cashIn=0, cashOut=0, debt=0, debtPay=0; const text = rawText.toLowerCase(); if (text.includes('بيع')) op='بيع'; else if (text.includes('شراء')) op='شراء'; else if (text.includes('أضف')||text.includes('اضافة')||text.includes('اضافه')) op='إضافة'; else if (text.includes('حذف')) op='حذف'; else if (text.includes('دين') && !text.includes('سدد')) op='دين'; else if (text.includes('سدد')||text.includes('سداد')) op='سداد دين'; const numMatch = text.match(/[\\d\\u0660-\\u0669]+/g); const toAscii = s => s.replace(/[\\u0660-\\u0669]/g, d => String(d.charCodeAt(0) - 0x0660)); if (numMatch) { const last = numMatch[numMatch.length-1]; qty = parseInt(toAscii(last), 10) || 0; } const m2 = text.match(/(?:أضف|اضافه|اضافة|بيع|شراء|حذف)\\s+(.+?)(?:\\s+عدد|\\s+\\d+|$)/); if (m2) prod = m2[1].trim(); if (text.includes('مستعمل')) category='مستعمل'; else if (text.includes('جديد')) category='جديد'; const mIn = text.match(/نقد\\s*(?:وارد|دخل)\\s*([\\d\\u0660-\\u0669]+)/); if (mIn) cashIn = parseInt(toAscii(mIn[1]),10)||0; const mOut = text.match(/نقد\\s*(?:صادر|خرج)\\s*([\\d\\u0660-\\u0669]+)/); if (mOut) cashOut = parseInt(toAscii(mOut[1]),10)||0; const mD = text.match(/دين\\s*([\\d\\u0660-\\u0669]+)/); if (mD && op==='دين') debt = parseInt(toAscii(mD[1]),10)||0; const mP = text.match(/(?:سدد|سداد)\\s*([\\d\\u0660-\\u0669]+)/); if (mP) debtPay = parseInt(toAscii(mP[1]),10)||0; out.push({ json: { 'التاريخ والوقت': now, 'المستخدم': user, 'المنتج': prod, 'العملية': op, 'الكمية': qty, 'المبيعات': op==='بيع'?qty:0, 'الصنف': category, 'نقد وارد': cashIn, 'نقد صادر': cashOut, 'دين': debt, 'سداد دين': debtPay, 'chat_id': chatId, 'rawText': rawText } }); } return out;"
+      },
+      "name": "Parse & Extract",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        1390,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "operation": "append",
+        "sheetId": "1pg1nCr3FmLUtFbzVDYnQGCGFmoTsVO-WtcSWyUGya0o",
+        "range": "الورقة1",
+        "options": {}
+      },
+      "name": "Add to Google Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 1,
+      "position": [
+        1590,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{`https://api.telegram.org/bot${$credentials.telegramApi.botToken}/sendMessage`}}",
+        "jsonParameters": true,
+        "bodyParametersJson": "={\"chat_id\": {{$json[\"chat_id\"]}}, \"text\": \"تم تسجيل العملية ✅\\n{{$json[\\\"التاريخ والوقت\\\"]}}  {{$json[\\\"المستخدم\\\"]}}\\nالمنتج: {{$json[\\\"المنتج\\\"]}}\\nالعملية: {{$json[\\\"العملية\\\"]}}\\nالكمية: {{$json[\\\"الكمية\\\"]}}\" }"
+      },
+      "name": "Send Confirmation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        1810,
+        240
+      ]
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": [
+      {
+        "main": [
+          [
+            {
+              "node": "Normalize",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    ],
+    "Normalize": [
+      {
+        "main": [
+          [
+            {
+              "node": "Is Voice?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    ],
+    "Is Voice?": [
+      {
+        "main": [
+          [
+            {
+              "node": "Get File Info",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Set Transcript (Text)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    ],
+    "Get File Info": [
+      {
+        "main": [
+          [
+            {
+              "node": "Download Voice",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    ],
+    "Download Voice": [
+      {
+        "main": [
+          [
+            {
+              "node": "Transcribe Voice (Wit.ai)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    ],
+    "Transcribe Voice (Wit.ai)": [
+      {
+        "main": [
+          [
+            {
+              "node": "Parse & Extract",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    ],
+    "Set Transcript (Text)": [
+      {
+        "main": [
+          [
+            {
+              "node": "Parse & Extract",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    ],
+    "Parse & Extract": [
+      {
+        "main": [
+          [
+            {
+              "node": "Add to Google Sheet",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Send Confirmation",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    ]
+  },
+  "active": false,
+  "settings": {}
+}
